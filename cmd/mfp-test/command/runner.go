@@ -5,7 +5,7 @@
 //
 // Test runner for mfp-test
 
-package test
+package command
 
 import (
 	"context"

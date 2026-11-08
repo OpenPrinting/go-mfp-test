@@ -6,7 +6,7 @@
 //
 // Document capture
 
-package test
+package command
 
 import (
 	"io"

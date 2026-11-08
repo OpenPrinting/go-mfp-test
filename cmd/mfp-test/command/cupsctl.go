@@ -6,7 +6,7 @@
 //
 // CUPS queue management
 
-package test
+package command
 
 import (
 	"context"

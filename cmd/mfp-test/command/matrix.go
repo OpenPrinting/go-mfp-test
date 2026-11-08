@@ -5,7 +5,7 @@
 //
 // Test matrix generation for mfp-test
 
-package test
+package command
 
 import (
 	"fmt"
@@ -15,7 +15,7 @@ import (
 	"github.com/OpenPrinting/go-mfp/modeling"
 	"github.com/OpenPrinting/go-mfp/proto/ipp"
 	"github.com/OpenPrinting/go-mfp/util/optional"
-	goipp "github.com/OpenPrinting/goipp"
+	"github.com/OpenPrinting/goipp"
 )
 
 // printerCaps holds the queried printer capabilities used to generate

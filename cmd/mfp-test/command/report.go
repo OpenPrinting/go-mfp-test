@@ -5,7 +5,7 @@
 //
 // Report generation for mfp-test
 
-package test
+package command
 
 import (
 	"encoding/json"

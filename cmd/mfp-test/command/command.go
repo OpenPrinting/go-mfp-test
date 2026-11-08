@@ -5,7 +5,7 @@
 //
 // mfp-test command definition
 
-package test
+package command
 
 import (
 	"bytes"
@@ -34,7 +34,6 @@ import (
 // defaultTCPPort 0 asks the OS to pick a free port automatically,
 // avoiding conflicts with other services (e.g. ipp-usb uses port 60000).
 const defaultTCPPort = 0
-
 
 // queueNamePrefix is prepended to the sanitised printer model name
 // to form the CUPS queue name (e.g. "mfp-test-xerox-b235").
@@ -463,7 +462,7 @@ func injectPNGDPI(data []byte, dpi int) ([]byte, error) {
 	var physData [9]byte
 	binary.BigEndian.PutUint32(physData[0:4], ppm) // X density
 	binary.BigEndian.PutUint32(physData[4:8], ppm) // Y density
-	physData[8] = 1                                  // unit = metre
+	physData[8] = 1                                // unit = metre
 
 	h := crc32.NewIEEE()
 	h.Write([]byte("pHYs"))

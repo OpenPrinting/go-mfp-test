@@ -5,7 +5,7 @@
 //
 // Raster conversion for mfp-test
 
-package test
+package command
 
 import (
 	"bytes"
@@ -220,4 +220,3 @@ func convertRasterToPNG(data []byte) ([]byte, error) {
 	}
 	return buf.Bytes(), nil
 }
-

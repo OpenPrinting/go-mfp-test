@@ -3,7 +3,7 @@
 // Copyright (C) 2026 Mohammad Arman (officialmdarman@gmail.com)
 // See LICENSE for license terms and conditions
 
-package test
+package command
 
 import (
 	"encoding/json"
