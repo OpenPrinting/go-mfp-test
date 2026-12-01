@@ -1,6 +1,6 @@
 # MFP-TEST
 
-![GitHub](https://img.shields.io/github/license/OpenPrinting/go-mfp)
+![GitHub](https://img.shields.io/github/license/OpenPrinting/go-mfp-test)
 
 This project implements a full-stack testing framework using
 printer simulation and image comparison.
