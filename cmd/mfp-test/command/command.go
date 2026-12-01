@@ -22,9 +22,9 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/OpenPrinting/go-mfp-test/internal/evaluate"
+	"github.com/OpenPrinting/go-mfp-test/internal/testutils"
 	"github.com/OpenPrinting/go-mfp/argv"
-	"github.com/OpenPrinting/go-mfp/internal/evaluate"
-	"github.com/OpenPrinting/go-mfp/internal/testutils"
 	"github.com/OpenPrinting/go-mfp/log"
 	"github.com/OpenPrinting/go-mfp/modeling"
 	"github.com/OpenPrinting/go-mfp/transport"

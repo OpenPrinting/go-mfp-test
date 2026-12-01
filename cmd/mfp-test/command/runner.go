@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/OpenPrinting/go-mfp/internal/evaluate"
+	"github.com/OpenPrinting/go-mfp-test/internal/evaluate"
 	"github.com/OpenPrinting/go-mfp/log"
 )
 

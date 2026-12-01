@@ -8,7 +8,7 @@
 
 package main
 
-import "github.com/OpenPrinting/go-mfp/cmd/mfp-test/command"
+import "github.com/OpenPrinting/go-mfp-test/cmd/mfp-test/command"
 
 func main() {
 	command.Command.Main(nil)
