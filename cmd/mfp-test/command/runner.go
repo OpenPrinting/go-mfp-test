@@ -42,25 +42,34 @@ type testResult struct {
 // reported as a pass with score 1.0.
 func runTest(ctx context.Context, cfg testConfig, queueName string,
 	capture *documentCapture, eval *evaluate.Evaluator,
-	threshold float64, timeout time.Duration, keep, verbose bool) (*testResult, error) {
+	threshold float64, timeout time.Duration, keep, verbose bool,
+	customImage string) (*testResult, error) {
 
 	// Reset capture so we get only this job's document.
 	capture.reset()
 
-	// Generate a fresh test image for this run.
-	// For monochrome printers, use a native greyscale image so the captured
-	// output can be compared directly without colour-conversion formula skew.
+	// Determine the test image to use.
+	// If the caller supplied --image, use that file directly.
+	// Otherwise generate a fresh built-in UEIT test image.
 	var imgPath string
 	var err error
-	if cfg.Mono {
-		imgPath, err = generateGrayscaleTestPNG()
+	generated := false
+	if customImage != "" {
+		imgPath = customImage
 	} else {
-		imgPath, err = generateTestPNG()
+		generated = true
+		if cfg.Mono {
+			imgPath, err = generateGrayscaleTestPNG()
+		} else {
+			imgPath, err = generateTestPNG()
+		}
+		if err != nil {
+			return nil, fmt.Errorf("generate test image: %w", err)
+		}
 	}
-	if err != nil {
-		return nil, fmt.Errorf("generate test image: %w", err)
+	if generated {
+		defer os.Remove(imgPath)
 	}
-	defer os.Remove(imgPath)
 
 	// Build lp options for the test configuration.
 	lpArgs := []string{"-d", queueName, "-t", "mfp-test/" + cfg.Name}
