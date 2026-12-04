@@ -126,6 +126,14 @@ var Command = argv.Command{
 			Complete:  argv.CompleteOSPath,
 		},
 		{
+			Name:      "--filter",
+			Help:      "run a cups-filter binary directly (bypasses virtual printer and CUPS queue); accepts a filter name or full path",
+			HelpArg:   "filter",
+			Singleton: true,
+			Validate:  argv.ValidateAny,
+			Complete:  argv.CompleteOSPath,
+		},
+		{
 			Name: "--keep",
 			Help: "save captured document bytes to current directory",
 		},
@@ -147,6 +155,24 @@ func cmdTestHandler(ctx context.Context, inv *argv.Invocation) error {
 	}
 	logger := log.NewLogger(level, log.Console)
 	ctx = log.NewContext(ctx, logger)
+
+	// --filter: run a cups-filter binary directly, bypassing the virtual
+	// printer and CUPS queue entirely. --model is not required in this mode.
+	if filterArg, ok := inv.Get("--filter"); ok {
+		customImage, _ := inv.Get("--image")
+		threshold := defaultThreshold
+		if ts, ok := inv.Get("--threshold"); ok {
+			if _, err := fmt.Sscanf(ts, "%f", &threshold); err != nil {
+				return fmt.Errorf("invalid threshold %q: %w", ts, err)
+			}
+		}
+		var eval *evaluate.Evaluator
+		if e, err := evaluate.NewDefaultEvaluator(defaultComparatorScript); err == nil {
+			defer e.Close()
+			eval = e
+		}
+		return runFilterMode(ctx, filterArg, customImage, eval, threshold, inv.Flag("-v"))
+	}
 
 	// Model file is required: without it, NewIPPServer() returns nil.
 	modelfile, ok := inv.Get("-m")
