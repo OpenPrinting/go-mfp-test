@@ -16,7 +16,7 @@ import (
 	"os"
 	"os/exec"
 
-	"github.com/OpenPrinting/go-mfp/cmd/mfp-test/cupsraster"
+	"github.com/OpenPrinting/go-mfp-test/cmd/mfp-test/cupsraster"
 	"github.com/h2non/bimg"
 )
 
