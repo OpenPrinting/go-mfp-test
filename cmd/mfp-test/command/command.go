@@ -316,13 +316,18 @@ func cmdTestHandler(ctx context.Context, inv *argv.Invocation) error {
 	}
 
 	// Write JSON report if --output is set.
+	report := buildReport(results)
 	if outPath, ok := inv.Get("-o"); ok {
-		report := buildReport(results)
 		if err := writeReport(outPath, report); err != nil {
 			log.Info(ctx, "report: %v", err)
 		} else {
 			log.Info(ctx, "report written to %s", outPath)
 		}
+	}
+
+	// Exit with non-zero status if any test failed, so CI notices.
+	if report.Failed > 0 {
+		return fmt.Errorf("%d of %d tests failed", report.Failed, report.Total)
 	}
 
 	return nil
