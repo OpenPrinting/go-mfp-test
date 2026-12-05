@@ -3,69 +3,12 @@ import numpy as np
 from skimage.metrics import structural_similarity as ssim
 from skimage.metrics import peak_signal_noise_ratio as psnr
 from skimage.metrics import mean_squared_error
+from skimage.color import rgb2lab, deltaE_ciede2000
 import collections
-import math
 import os
 from scipy import ndimage
 from scipy.stats import entropy
 
-
-def _delta_e_cie2000(L1, a1, b1, L2, a2, b2):
-    """Compute CIEDE2000 color difference between two Lab colors."""
-    C1 = math.sqrt(a1 * a1 + b1 * b1)
-    C2 = math.sqrt(a2 * a2 + b2 * b2)
-    C_avg = (C1 + C2) / 2.0
-    C_avg7 = C_avg ** 7
-    G = 0.5 * (1.0 - math.sqrt(C_avg7 / (C_avg7 + 25.0 ** 7)))
-    a1p = a1 * (1.0 + G)
-    a2p = a2 * (1.0 + G)
-    C1p = math.sqrt(a1p * a1p + b1 * b1)
-    C2p = math.sqrt(a2p * a2p + b2 * b2)
-    h1p = math.degrees(math.atan2(b1, a1p)) % 360
-    h2p = math.degrees(math.atan2(b2, a2p)) % 360
-
-    dLp = L2 - L1
-    dCp = C2p - C1p
-    if C1p * C2p == 0:
-        dhp = 0.0
-    elif abs(h2p - h1p) <= 180:
-        dhp = h2p - h1p
-    elif h2p - h1p > 180:
-        dhp = h2p - h1p - 360
-    else:
-        dhp = h2p - h1p + 360
-    dHp = 2.0 * math.sqrt(C1p * C2p) * math.sin(math.radians(dhp / 2.0))
-
-    Lp_avg = (L1 + L2) / 2.0
-    Cp_avg = (C1p + C2p) / 2.0
-    if C1p * C2p == 0:
-        hp_avg = h1p + h2p
-    elif abs(h1p - h2p) <= 180:
-        hp_avg = (h1p + h2p) / 2.0
-    elif h1p + h2p < 360:
-        hp_avg = (h1p + h2p + 360) / 2.0
-    else:
-        hp_avg = (h1p + h2p - 360) / 2.0
-
-    T = (1.0
-         - 0.17 * math.cos(math.radians(hp_avg - 30))
-         + 0.24 * math.cos(math.radians(2 * hp_avg))
-         + 0.32 * math.cos(math.radians(3 * hp_avg + 6))
-         - 0.20 * math.cos(math.radians(4 * hp_avg - 63)))
-    SL = 1.0 + 0.015 * (Lp_avg - 50) ** 2 / math.sqrt(20 + (Lp_avg - 50) ** 2)
-    SC = 1.0 + 0.045 * Cp_avg
-    SH = 1.0 + 0.015 * Cp_avg * T
-    Cp_avg7 = Cp_avg ** 7
-    RC = 2.0 * math.sqrt(Cp_avg7 / (Cp_avg7 + 25.0 ** 7))
-    d_theta = 30.0 * math.exp(-((hp_avg - 275) / 25.0) ** 2)
-    RT = -math.sin(math.radians(2 * d_theta)) * RC
-
-    return math.sqrt(
-        (dLp / SL) ** 2 +
-        (dCp / SC) ** 2 +
-        (dHp / SH) ** 2 +
-        RT * (dCp / SC) * (dHp / SH)
-    )
 
 class ImageComparator:
     def __init__(self, original_path, processed_path, output_dir=None):
@@ -286,30 +229,28 @@ class ImageComparator:
             hist_similarity += cv2.compareHist(hist1, hist2, cv2.HISTCMP_CORREL)
         hist_similarity /= 3.0 
         
-        # Calculate average Delta-E (color difference)
-        height, width = self.original.shape[:2]
-        sample_points = 1000
-        delta_e_sum = 0
-        count = 0
-        
-        for _ in range(sample_points):
-            x = np.random.randint(0, width)
-            y = np.random.randint(0, height)
-            
-            lab1 = self.original_lab[y, x]
-            lab2 = self.processed_lab[y, x]
-            
-            try:
-                delta_e = _delta_e_cie2000(
-                    lab1[0], lab1[1], lab1[2],
-                    lab2[0], lab2[1], lab2[2])
-                delta_e_sum += delta_e
-                count += 1
-            except Exception:
-                pass
-        
-        avg_delta_e = delta_e_sum / count if count > 0 else float('inf')
-        
+        # Per-pixel CIEDE2000 colour difference. Both images are blurred
+        # first (same sigma as the greyscale metrics) so that sub-pixel
+        # misregistration from the print pipeline does not count as a colour
+        # error. OpenCV loads BGR; rgb2lab expects RGB in [0, 1].
+        def to_lab(img):
+            blurred = ndimage.gaussian_filter(img.astype(np.float32), sigma=(2.0, 2.0, 0))
+            return rgb2lab(blurred[:, :, ::-1] / 255.0)
+
+        delta_e = deltaE_ciede2000(to_lab(self.original), to_lab(self.processed))
+        avg_delta_e = float(np.mean(delta_e))
+
+        # Share of the page whose colour is clearly wrong (Delta-E > 10;
+        # about 2.3 is just noticeable). Mean Delta-E alone is diluted by
+        # neutral areas: a red/blue swap only changes the coloured pixels.
+        delta_e_over_10_ratio = float(np.mean(delta_e > 10.0))
+
+        # Up to 10% of the page may differ (edges, halftoning); fidelity
+        # drops linearly to 0 at 20%. On real CUPS output a correct print
+        # stays below 7%, while colour bugs (channel swap, hue shift,
+        # lost colour, colour cast) are above 20%.
+        color_fidelity_score = 1.0 - min(max((delta_e_over_10_ratio - 0.10) / 0.10, 0.0), 1.0)
+
         color_stats = {}
         for i, channel in enumerate(['B', 'G', 'R']):
             orig_mean = np.mean(self.original[:,:,i])
@@ -323,6 +264,8 @@ class ImageComparator:
         return {
             "histogram_similarity": hist_similarity,
             "avg_delta_e": avg_delta_e,
+            "delta_e_over_10_ratio": delta_e_over_10_ratio,
+            "color_fidelity_score": color_fidelity_score,
             **color_stats
         }
     
@@ -542,7 +485,7 @@ class ImageComparator:
             (1.0 - min(results["noise_level"] / 50.0, 1.0)) * 0.01 +
             results["texture_energy"] / 100.0 * 0.04 +
             results["avg_rectangularity"] * 0.06 +
-            results["color_preservation_score"] * 0.12
+            results["color_preservation_score"] * results["color_fidelity_score"] * 0.12
         )
         
         if "page_completeness_score" in results:
