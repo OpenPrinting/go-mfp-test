@@ -876,8 +876,8 @@ class ImageComparator:
         
         line_straightness_scores = []
         if lines is not None:
-            for line in lines:
-                x1, y1, x2, y2 = line[0]
+            # OpenCV 4 returns (N, 1, 4), OpenCV 5 returns (N, 4)
+            for x1, y1, x2, y2 in lines.reshape(-1, 4):
                 line_length = np.sqrt((x2-x1)**2 + (y2-y1)**2)
                 if line_length > 0:
                     # Perfect line would have straightness score of 1
@@ -1115,18 +1115,18 @@ class ImageComparator:
         
         # covariance matrix
         cov_matrix = np.cov(centered_points.T)
-        eigenvalues, eigenvectors = np.linalg.eig(cov_matrix)
+        # eigh: covariance is symmetric, so eigenvalues are always real
+        # (np.linalg.eig returns complex arrays on numpy >= 2)
+        eigenvalues, eigenvectors = np.linalg.eigh(cov_matrix)
         
         # Principal component (maximum variance)
         principal_component = eigenvectors[:, np.argmax(eigenvalues)]
         angle = np.arctan2(principal_component[1], principal_component[0]) * 180 / np.pi
         
-        # Convert to rotation from horizontal
-        if angle > 45:
-            angle = angle - 90
-        elif angle < -45:
-            angle = angle + 90
-        
+        # Convert to rotation from horizontal. Fold modulo 90 so the
+        # result does not depend on the eigenvector's arbitrary sign.
+        angle = (angle + 45) % 90 - 45
+
         return angle
     
     def _calculate_lbp(self, gray, radius=1, neighbors=8):
