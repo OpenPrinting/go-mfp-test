@@ -19,10 +19,14 @@ const (
 	urfPageHeaderSize = 32
 )
 
-// URF color space values (subset the decoder understands).
+// URF color space values (subset the decoder understands), as
+// written by CUPS (see cups/raster-stream.c).
 const (
-	urfCSSGray = 0 // sGray, luminance semantics: 0 = black
-	urfCSSRGB  = 1 // sRGB
+	urfCSSGray    = 0 // sGray, luminance semantics: 0 = black
+	urfCSSRGB     = 1 // sRGB
+	urfCSAdobeRGB = 3 // AdobeRGB, treated as sRGB
+	urfCSW        = 4 // device gray, luminance semantics: 0 = black
+	urfCSRGB      = 5 // device RGB, treated as sRGB
 )
 
 type urfHeader struct {
@@ -44,13 +48,13 @@ func parseURFHeader(buf []byte) (urfHeader, error) {
 		return h, err
 	}
 	switch h.ColorSpace {
-	case urfCSSGray:
+	case urfCSSGray, urfCSW:
 		if h.BitsPerPixel != 1 && h.BitsPerPixel != 8 {
-			return h, fmt.Errorf("unsupported bits per pixel %d for sGray", h.BitsPerPixel)
+			return h, fmt.Errorf("unsupported bits per pixel %d for color space %d", h.BitsPerPixel, h.ColorSpace)
 		}
-	case urfCSSRGB:
+	case urfCSSRGB, urfCSAdobeRGB, urfCSRGB:
 		if h.BitsPerPixel != 24 {
-			return h, fmt.Errorf("unsupported bits per pixel %d for sRGB", h.BitsPerPixel)
+			return h, fmt.Errorf("unsupported bits per pixel %d for color space %d", h.BitsPerPixel, h.ColorSpace)
 		}
 	default:
 		return h, fmt.Errorf("unsupported color space %d", h.ColorSpace)
