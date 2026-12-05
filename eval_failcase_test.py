@@ -4,7 +4,8 @@
 # Validates that the image evaluator correctly rejects known-bad image pairs:
 #   - 90-degree rotation (content is rotated, not just paper)
 #   - heavy crop (>10% of edges cut off, simulating severe scaling artifact)
-# Also confirms a good pair (same image) scores near 1.0.
+#   - colour bugs: red/blue swap, hue shift, lost colour, colour cast
+# Also confirms good pairs (same image) pass.
 
 import sys
 import os
@@ -14,7 +15,7 @@ import numpy as np
 
 # Add imgeval directory to path so ImageComparator can be imported directly.
 sys.path.insert(0, os.path.join(os.path.dirname(__file__),
-    'cmd', 'mfp-test', 'test', 'imgeval'))
+    'cmd', 'mfp-test', 'command', 'imgeval'))
 
 from enhanced_comparison import ImageComparator
 
@@ -31,6 +32,19 @@ def make_test_image(path: str, w: int = 100, h: int = 75) -> None:
     # Some gradient noise
     noise = np.random.randint(0, 20, (h, w, 3), dtype=np.uint8)
     img = np.clip(img.astype(np.int16) - noise, 0, 255).astype(np.uint8)
+    cv2.imwrite(path, img)
+
+
+def make_color_test_image(path: str, w: int = 300, h: int = 300) -> None:
+    """Generate a colour test image: saturated patches on a light background."""
+    img = np.full((h, w, 3), 235, dtype=np.uint8)
+    patches = [(0, 0, 220), (0, 200, 0), (220, 0, 0),      # BGR: red, green, blue
+               (0, 220, 220), (220, 0, 220), (220, 220, 0)]  # yellow, magenta, cyan
+    for i, bgr in enumerate(patches):
+        x = 20 + (i % 3) * 90
+        y = 30 + (i // 3) * 130
+        cv2.rectangle(img, (x, y), (x + 80, y + 110), bgr, -1)
+    cv2.rectangle(img, (5, 5), (w - 6, h - 6), (0, 0, 0), 3)
     cv2.imwrite(path, img)
 
 
@@ -63,15 +77,42 @@ def run_tests():
         cropped = ref_img[margin_y:h - margin_y, margin_x:w - margin_x]
         cv2.imwrite(crop, cropped)
 
+        # Colour fail cases, derived from a colour reference image.
+        cref = os.path.join(tmpdir, 'cref.png')
+        make_color_test_image(cref)
+        cimg = cv2.imread(cref)
+        color_cases = {}
+
+        def add_color_case(name, img):
+            path = os.path.join(tmpdir, name + '.png')
+            cv2.imwrite(path, img)
+            color_cases[name] = path
+
+        add_color_case('cgood', cimg)
+        add_color_case('swap', cimg[:, :, ::-1])
+        hsv = cv2.cvtColor(cimg, cv2.COLOR_BGR2HSV)
+        hsv[:, :, 0] = (hsv[:, :, 0].astype(int) + 15) % 180
+        add_color_case('hue', cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR))
+        gray = cv2.cvtColor(cimg, cv2.COLOR_BGR2GRAY)
+        add_color_case('gray', cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR))
+        cast = cimg.astype(np.int16)
+        cast[:, :, 2] += 40
+        add_color_case('cast', np.clip(cast, 0, 255).astype(np.uint8))
+
         pairs = [
-            ('near-identical (pipeline sim)', good,   True),
-            ('90-deg rotation (must FAIL)',   rot,    False),
-            ('heavy crop ~15% (must FAIL)',   crop,   False),
+            ('near-identical (pipeline sim)', ref,  good,   True),
+            ('90-deg rotation (must FAIL)',   ref,  rot,    False),
+            ('heavy crop ~15% (must FAIL)',   ref,  crop,   False),
+            ('colour identical',              cref, color_cases['cgood'], True),
+            ('red/blue swap (must FAIL)',     cref, color_cases['swap'],  False),
+            ('hue shift 30° (must FAIL)',     cref, color_cases['hue'],   False),
+            ('colour lost (must FAIL)',       cref, color_cases['gray'],  False),
+            ('red cast (must FAIL)',          cref, color_cases['cast'],  False),
         ]
 
         all_ok = True
-        for label, cap, expect_pass in pairs:
-            score = score_pair(ref, cap)
+        for label, ref_path, cap, expect_pass in pairs:
+            score = score_pair(ref_path, cap)
             passed = score >= THRESHOLD
             status = 'PASS' if passed else 'FAIL'
             correct = (passed == expect_pass)
@@ -83,7 +124,7 @@ def run_tests():
 
         print()
         if all_ok:
-            print('FAIL-CASE VALIDATION PASSED: evaluator rejects rotation and crop.')
+            print('FAIL-CASE VALIDATION PASSED: evaluator rejects rotation, crop and colour bugs.')
         else:
             print('FAIL-CASE VALIDATION FAILED: a bad image pair incorrectly passed!')
             sys.exit(1)
