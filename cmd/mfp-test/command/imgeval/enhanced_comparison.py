@@ -468,6 +468,7 @@ class ImageComparator:
         results.update(self.noise_analysis())
         results.update(self.texture_analysis())
         results.update(self.geometric_analysis())
+        results.update(self.relative_metrics(results))
         results.update(self.color_monochrome_detection())
         
         if full_document:
@@ -480,11 +481,11 @@ class ImageComparator:
             results["edge_similarity"] * 0.01 +
             results["edge_quality_score"] * 0.01 +
             results["histogram_similarity"] * 0.06 +
-            results["overall_content_density"] * 0.01 +
-            (1.0 - min(abs(results["rotation_angle"]) / 45.0, 1.0)) * 0.15 +
-            (1.0 - min(results["noise_level"] / 50.0, 1.0)) * 0.01 +
-            results["texture_energy"] / 100.0 * 0.04 +
-            results["avg_rectangularity"] * 0.06 +
+            (1.0 - min(results["content_density_difference"] / 0.5, 1.0)) * 0.01 +
+            (1.0 - min(abs(results["relative_rotation_angle"]) / 45.0, 1.0)) * 0.15 +
+            (1.0 - min(results["excess_noise_level"] / 50.0, 1.0)) * 0.01 +
+            max(0.0, 1.0 - abs(1.0 - results["texture_energy_ratio"])) * 0.04 +
+            (1.0 - min(results["rectangularity_difference"], 1.0)) * 0.06 +
             results["color_preservation_score"] * results["color_fidelity_score"] * 0.12
         )
         
@@ -495,7 +496,72 @@ class ImageComparator:
         
         return results
 
-    def image_density_detection(self):
+    def _relative_rotation_features(self):
+        """
+        Rotation of the printout relative to the reference, in degrees, from
+        ORB feature matches and a RANSAC similarity transform. Returns None
+        when there are too few reliable matches (e.g. a blank page).
+        """
+        orb = cv2.ORB_create(nfeatures=2000)
+        kp1, des1 = orb.detectAndCompute(self.original_gray, None)
+        kp2, des2 = orb.detectAndCompute(self.processed_gray, None)
+        if des1 is None or des2 is None or len(des1) < 8 or len(des2) < 8:
+            return None
+        matches = cv2.BFMatcher(cv2.NORM_HAMMING, crossCheck=True).match(des1, des2)
+        if len(matches) < 8:
+            return None
+        src = np.float32([kp1[m.queryIdx].pt for m in matches]).reshape(-1, 1, 2)
+        dst = np.float32([kp2[m.trainIdx].pt for m in matches]).reshape(-1, 1, 2)
+        M, inliers = cv2.estimateAffinePartial2D(
+            src, dst, method=cv2.RANSAC, ransacReprojThreshold=3.0)
+        if M is None or inliers is None or int(inliers.sum()) < 8:
+            return None
+        return float(np.degrees(np.arctan2(M[1, 0], M[0, 0])))
+
+    def relative_metrics(self, results):
+        """
+        Compare the printout's geometry, noise, texture and content density
+        with the reference's. The per-image values in results describe the
+        printout alone; a reference that is itself tilted, noisy or textured
+        must not lower the score of a faithful copy of it.
+
+        Parameters:
+        - results: output of the per-image analyses run on the printout
+        """
+        ref = self.original_gray
+        ref_rotation = self.rotation_detection(ref, save=False)["rotation_angle"]
+        ref_noise = self.noise_analysis(ref, save=False)["noise_level"]
+        ref_texture = self.texture_analysis(ref, save=False)["texture_energy"]
+        ref_rect = self.geometric_analysis(ref, save=False)["avg_rectangularity"]
+        ref_density = self.image_density_detection(ref, save=False)["overall_content_density"]
+
+        rotation = self._relative_rotation_features()
+        method = "features"
+        if rotation is None:
+            # Fall back to the difference of the per-image estimates
+            rotation = float(results["rotation_angle"] - ref_rotation)
+            method = "per-image"
+
+        if ref_texture > 0:
+            texture_ratio = results["texture_energy"] / ref_texture
+        else:
+            texture_ratio = 1.0 if results["texture_energy"] == 0 else 0.0
+
+        return {
+            "relative_rotation_angle": rotation,
+            "relative_rotation_method": method,
+            "reference_rotation_angle": float(ref_rotation),
+            "excess_noise_level": float(max(0.0, results["noise_level"] - ref_noise)),
+            "reference_noise_level": float(ref_noise),
+            "texture_energy_ratio": float(texture_ratio),
+            "reference_texture_energy": float(ref_texture),
+            "rectangularity_difference": float(abs(results["avg_rectangularity"] - ref_rect)),
+            "reference_avg_rectangularity": float(ref_rect),
+            "content_density_difference": float(abs(results["overall_content_density"] - ref_density)),
+            "reference_content_density": float(ref_density),
+        }
+
+    def image_density_detection(self, gray=None, save=True):
         """
         Detect image density characteristics including:
         - Text density
@@ -504,7 +570,8 @@ class ImageComparator:
         - Content distribution
         """
         # Convert to grayscale and calculate overall pixel density (non-white content)
-        gray = self.original_gray
+        if gray is None:
+            gray = self.processed_gray
         
         white_threshold = 240
         non_white_pixels = np.sum(gray < white_threshold)
@@ -551,7 +618,8 @@ class ImageComparator:
 
         density_vis = cv2.applyColorMap((density_grid * 255).astype(np.uint8), cv2.COLORMAP_JET)
         density_vis = cv2.resize(density_vis, (width, height))
-        cv2.imwrite(os.path.join(self.output_dir, 'density_heatmap.png'), density_vis)
+        if save:
+            cv2.imwrite(os.path.join(self.output_dir, 'density_heatmap.png'), density_vis)
         
         return {
             "overall_content_density": content_density,
@@ -564,14 +632,15 @@ class ImageComparator:
             "density_grid": density_grid.tolist()
         }
     
-    def rotation_detection(self):
+    def rotation_detection(self, gray=None, save=True):
         """
         Detect rotation angle of the image using multiple methods:
         - Hough line transform
         - Principal component analysis
         - Text line detection
         """
-        gray = self.original_gray
+        if gray is None:
+            gray = self.processed_gray
         
         # Method 1: Hough Line Transform
         edges = cv2.Canny(gray, 50, 150, apertureSize=3)
@@ -627,7 +696,8 @@ class ImageComparator:
                 y2 = int(y0 - 1000 * (a))
                 cv2.line(vis_img, (x1, y1), (x2, y2), (0, 0, 255), 2)
         
-        cv2.imwrite(os.path.join(self.output_dir, 'rotation_detection.png'), vis_img)
+        if save:
+            cv2.imwrite(os.path.join(self.output_dir, 'rotation_detection.png'), vis_img)
         
         return {
             "rotation_angle": rotation_angle,
@@ -638,21 +708,23 @@ class ImageComparator:
             "is_rotated": abs(rotation_angle) > 1.0
         }
     
-    def noise_analysis(self):
+    def noise_analysis(self, gray=None, save=True):
         """
         Analyze noise characteristics in the image:
         - Gaussian noise estimation
         - Salt and pepper noise
         - Noise distribution analysis
         """
-        gray = self.original_gray.astype(np.float64)
+        if gray is None:
+            gray = self.processed_gray
+        gray_uint8 = gray.astype(np.uint8)
+        gray = gray.astype(np.float64)
         
         # Gaussian noise estimation using Laplacian
         laplacian = cv2.Laplacian(gray, cv2.CV_64F)
         noise_variance = laplacian.var()
         
         # Noise estimation using median filter
-        gray_uint8 = self.original_gray.astype(np.uint8)
         median_filtered = cv2.medianBlur(gray_uint8, 5).astype(np.float64)
         noise_map = np.abs(gray - median_filtered)
         noise_level = np.mean(noise_map)
@@ -689,7 +761,8 @@ class ImageComparator:
             snr = float('inf')
         
         noise_vis = cv2.applyColorMap((noise_map * 10).astype(np.uint8), cv2.COLORMAP_HOT)
-        cv2.imwrite(os.path.join(self.output_dir, 'noise_analysis.png'), noise_vis)
+        if save:
+            cv2.imwrite(os.path.join(self.output_dir, 'noise_analysis.png'), noise_vis)
         
         return {
             "noise_variance": float(noise_variance),
@@ -702,14 +775,15 @@ class ImageComparator:
             "noise_quality": "low" if noise_level > 10 else "medium" if noise_level > 5 else "high"
         }
     
-    def texture_analysis(self):
+    def texture_analysis(self, gray=None, save=True):
         """
         Analyze texture characteristics using various methods:
         - Local Binary Patterns
         - Contrast measures
         - Texture uniformity
         """
-        gray = self.original_gray
+        if gray is None:
+            gray = self.processed_gray
         
         # Local Binary Pattern
         lbp = self._calculate_lbp(gray)
@@ -741,10 +815,12 @@ class ImageComparator:
         roughness = np.std(gray)
         
         texture_vis = cv2.applyColorMap(lbp, cv2.COLORMAP_JET)
-        cv2.imwrite(os.path.join(self.output_dir, 'texture_lbp.png'), texture_vis)
+        if save:
+            cv2.imwrite(os.path.join(self.output_dir, 'texture_lbp.png'), texture_vis)
         
         contrast_vis = cv2.applyColorMap((local_std * 255 / np.max(local_std)).astype(np.uint8), cv2.COLORMAP_HOT)
-        cv2.imwrite(os.path.join(self.output_dir, 'texture_contrast.png'), contrast_vis)
+        if save:
+            cv2.imwrite(os.path.join(self.output_dir, 'texture_contrast.png'), contrast_vis)
         
         return {
             "lbp_uniformity": float(lbp_uniformity),
@@ -755,21 +831,27 @@ class ImageComparator:
             "texture_complexity": "high" if texture_energy > 50 else "medium" if texture_energy > 20 else "low"
         }
     
-    def geometric_analysis(self):
+    def geometric_analysis(self, gray=None, save=True):
         """
         Analyze geometric properties and distortions:
         - Aspect ratio
         - Geometric distortions
         - Symmetry analysis
         """
-        gray = self.original_gray
+        if gray is None:
+            gray = self.processed_gray
         height, width = gray.shape
         
         aspect_ratio = width / height
         
-        # Detect rectangular structures for distortion analysis
+        # Detect rectangular structures for distortion analysis. Pad with
+        # white first: a printout can lose the reference's thin white margin,
+        # and a frame that touches the image edge then never forms a closed
+        # contour (Canny sees no gradient at the reflected image border).
         edges = cv2.Canny(gray, 50, 150)
-        contours, _ = cv2.findContours(edges, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        padded = cv2.copyMakeBorder(gray, 8, 8, 8, 8, cv2.BORDER_CONSTANT, value=255)
+        contours, _ = cv2.findContours(cv2.Canny(padded, 50, 150),
+                                       cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         
         rectangularity_scores = []
         for contour in contours:
