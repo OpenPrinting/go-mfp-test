@@ -59,10 +59,10 @@ func runFilterMode(ctx context.Context, filterArg, imgPath string,
 
 	if result.Passed {
 		fmt.Printf("PASS  score=%.4f  filter=%s\n", result.Score, filepath.Base(filterPath))
-	} else {
-		fmt.Printf("FAIL  score=%.4f  filter=%s\n", result.Score, filepath.Base(filterPath))
+		return nil
 	}
-	return nil
+	fmt.Printf("FAIL  score=%.4f  filter=%s\n", result.Score, filepath.Base(filterPath))
+	return fmt.Errorf("filter test failed: score %.4f below threshold %.4f", result.Score, threshold)
 }
 
 // runFilterTest invokes filterPath as a CUPS filter on imgPath, captures
