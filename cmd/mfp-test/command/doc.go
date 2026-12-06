@@ -6,7 +6,4 @@
 //
 // Package documentation
 
-// Package test implements the print system testing pipeline.
-// It provides document capture, CUPS queue management, and
-// test result reporting for the mfp-test command.
 package command

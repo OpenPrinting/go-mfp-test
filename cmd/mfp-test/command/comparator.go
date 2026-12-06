@@ -5,7 +5,7 @@
 
 package command
 
-import _ "embed"
+import _ "embed" // For go:embed to work
 
 // defaultComparatorScript is the embedded enhanced_comparison.py bundled
 // into the mfp-test binary so users do not need to provide a separate file.
