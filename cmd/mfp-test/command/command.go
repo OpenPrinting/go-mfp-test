@@ -49,7 +49,6 @@ var Command = argv.Command{
 			Aliases:   []string{"--model"},
 			Help:      "printer model file",
 			HelpArg:   "file",
-			Required:  true,
 			Singleton: true,
 			Validate:  argv.ValidateAny,
 			Complete:  argv.CompleteOSPath,
@@ -134,6 +133,29 @@ var Command = argv.Command{
 			Complete:  argv.CompleteOSPath,
 		},
 		{
+			Name:      "--options",
+			Help:      "CUPS filter options string passed as argv[5] in --filter mode (e.g. \"number-up=2 PageSize=Letter\")",
+			HelpArg:   "options",
+			Singleton: true,
+			Validate:  argv.ValidateAny,
+		},
+		{
+			Name:      "--ppd",
+			Help:      "PPD file passed via PPD environment variable in --filter mode",
+			HelpArg:   "file",
+			Singleton: true,
+			Validate:  argv.ValidateAny,
+			Complete:  argv.CompleteOSPath,
+		},
+		{
+			Name:      "--reference",
+			Help:      "reference PNG image to compare against in --filter mode (optional for PDF/text inputs)",
+			HelpArg:   "file",
+			Singleton: true,
+			Validate:  argv.ValidateAny,
+			Complete:  argv.CompleteOSPath,
+		},
+		{
 			Name: "--keep",
 			Help: "save captured document bytes to current directory",
 		},
@@ -160,6 +182,9 @@ func cmdTestHandler(ctx context.Context, inv *argv.Invocation) error {
 	// printer and CUPS queue entirely. --model is not required in this mode.
 	if filterArg, ok := inv.Get("--filter"); ok {
 		customImage, _ := inv.Get("--image")
+		filterOpts, _ := inv.Get("--options")
+		ppdPath, _ := inv.Get("--ppd")
+		refPath, _ := inv.Get("--reference")
 		threshold := defaultThreshold
 		if ts, ok := inv.Get("--threshold"); ok {
 			if _, err := fmt.Sscanf(ts, "%f", &threshold); err != nil {
@@ -171,7 +196,8 @@ func cmdTestHandler(ctx context.Context, inv *argv.Invocation) error {
 			defer e.Close()
 			eval = e
 		}
-		return runFilterMode(ctx, filterArg, customImage, eval, threshold, inv.Flag("-v"))
+		return runFilterMode(ctx, filterArg, customImage, filterOpts, ppdPath, refPath,
+			eval, threshold, inv.Flag("-v"))
 	}
 
 	// Model file is required: without it, NewIPPServer() returns nil.
