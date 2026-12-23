@@ -24,6 +24,7 @@ import (
 
 	"github.com/OpenPrinting/go-mfp-test/internal/evaluate"
 	"github.com/OpenPrinting/go-mfp-test/internal/testutils"
+	"github.com/OpenPrinting/go-mfp/abstract"
 	"github.com/OpenPrinting/go-mfp/argv"
 	"github.com/OpenPrinting/go-mfp/log"
 	"github.com/OpenPrinting/go-mfp/modeling"
@@ -201,7 +202,7 @@ func cmdTestHandler(ctx context.Context, inv *argv.Invocation) error {
 	}
 
 	// Create document capture backend
-	capture := newDocumentCapture()
+	capture := abstract.NewDocumentCapture()
 
 	// Create virtual IPP printer from model and hook capture into it.
 	ippPrinter := model.NewIPPPrinter()

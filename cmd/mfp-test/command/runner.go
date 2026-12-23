@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/OpenPrinting/go-mfp-test/internal/evaluate"
+	"github.com/OpenPrinting/go-mfp/abstract"
 	"github.com/OpenPrinting/go-mfp/log"
 )
 
@@ -41,12 +42,12 @@ type testResult struct {
 // If eval is nil, image evaluation is skipped and capture success is
 // reported as a pass with score 1.0.
 func runTest(ctx context.Context, cfg testConfig, queueName string,
-	capture *documentCapture, eval *evaluate.Evaluator,
+	capture *abstract.DocumentCapture, eval *evaluate.Evaluator,
 	threshold float64, timeout time.Duration, keep, verbose bool,
 	customImage string) (*testResult, error) {
 
 	// Reset capture so we get only this job's document.
-	capture.reset()
+	capture.Reset()
 
 	// Determine the test image to use.
 	// If the caller supplied --image, use that file directly.
@@ -93,14 +94,14 @@ func runTest(ctx context.Context, cfg testConfig, queueName string,
 
 	// Wait for the document to arrive.
 	select {
-	case <-capture.onDocument():
+	case <-capture.OnDocument():
 	case <-time.After(timeout):
 		return nil, fmt.Errorf("timeout: no document received after %s", timeout)
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
 
-	captured := capture.docs()
+	captured := capture.Docs()
 	if len(captured) == 0 {
 		return nil, fmt.Errorf("capture returned no documents")
 	}
