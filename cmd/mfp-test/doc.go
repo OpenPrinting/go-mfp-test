@@ -51,7 +51,7 @@
 //     conversion, rasterisation — before delivering the job.
 //     The queue is removed automatically when mfp-test exits.
 //
-//  3. Document capture (capture.go)
+//  3. Document capture (abstract.DocumentCapture from go-mfp)
 //
 //     The virtual printer's print backend is wired to a DocumentCapture
 //     object instead of a real device driver. When CUPS delivers a job,
