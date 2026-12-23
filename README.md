@@ -178,7 +178,8 @@ Options:
 The following packages must be installed on the test machine:
 
   - CUPS           — queue management and job processing
-                     (sudo apt install cups)
+                     Ubuntu/Debian: sudo apt install cups
+                     Fedora/RHEL:   sudo dnf install cups
 
 mfp-test calls lpadmin to create and remove the temporary CUPS queue.
 lpadmin requires CUPS administrative privileges. On most systems the
@@ -189,15 +190,27 @@ sudo usermod -aG lpadmin $USER   # Debian/Ubuntu
 sudo usermod -aG sys    $USER   # Fedora/RHEL
 
 Alternatively, run mfp-test as root (not recommended in production).
-  - Ghostscript    — PostScript → PNG conversion
-                     (sudo apt install ghostscript)
-  - libvips        — PDF / JPEG / TIFF / WEBP / GIF conversion
-                     (sudo apt install libvips-dev)
-  - Python 3       — image evaluation subprocess
-                     with numpy, opencv-python, scikit-image, scipy
-                     Ubuntu/Debian: pip3 install numpy opencv-python scikit-image scipy
-                     Fedora/RHEL:   dnf install python3-numpy python3-opencv \
-                                                python3-scikit-image python3-scipy
+
+  - Ghostscript    — PDF / PostScript → PNG conversion
+                     Ubuntu/Debian: sudo apt install ghostscript
+                     Fedora/RHEL:   sudo dnf install ghostscript
+
+  - libvips        — image conversion via bimg
+                     Ubuntu/Debian: sudo apt install libvips-dev
+                     Fedora/RHEL:   sudo dnf install vips-devel
+
+  - Python 3       — image evaluation subprocess (`enhanced_comparison.py`)
+                     Requires the following non-stdlib Python packages:
+                     - `numpy` (`numpy`)
+                     - `opencv-python` (`cv2`)
+                     - `scikit-image` (`skimage`)
+                     - `scipy` (`scipy`)
+
+                     Install from standard distribution packages (no pip needed):
+                     Ubuntu/Debian: sudo apt install python3-numpy python3-opencv \
+                                                     python3-skimage python3-scipy
+                     Fedora/RHEL:   sudo dnf install python3-numpy python3-opencv \
+                                                     python3-scikit-image python3-scipy
 
 ### Output
 
