@@ -195,7 +195,7 @@ func mimeToExt(mime string) string {
 		return ".pwg"
 	case "image/urf":
 		return ".urf"
-	case "image/vnd.cups-raster":
+	case "application/vnd.cups-raster", "image/vnd.cups-raster":
 		return ".ras"
 	case "application/vnd.cups-pdf":
 		return ".cups.pdf"

@@ -68,6 +68,10 @@
 //         (derived from github.com/rusq/thermoprint/cupsraster, MIT licence;
 //         see CREDITS.txt). No external dependency required.
 //
+//       - application/vnd.cups-raster:
+//         Decoded by the same package. If the horizontal and vertical
+//         resolutions differ, the page is scaled up to the higher one.
+//
 //       - application/pdf, image/jpeg, image/tiff, image/webp, image/gif:
 //         Converted by bimg (github.com/h2non/bimg), a Go binding for
 //         libvips. Requires libvips-dev to be installed.
@@ -225,9 +229,13 @@
 //
 // # Limitations
 //
-//   - image/vnd.cups-raster (legacy CUPS raster) and image/jpeg+gzip are not
-//     supported for image evaluation. The captured bytes are saved with --keep
-//     but the test is reported as a conversion error rather than a quality score.
+//   - image/jpeg+gzip is not supported for image evaluation. The captured
+//     bytes are saved with --keep but the test is reported as a conversion
+//     error rather than a quality score.
+//
+//   - CUPS raster is supported in W, sGray, K, RGB, sRGB and AdobeRGB color
+//     spaces, with 1 or 8 bits per color for gray and black and 8 bits for
+//     RGB. CMYK, 16-bit and planar data are not supported.
 //
 //   - The image evaluator requires Python 3 and several scientific computing
 //     packages. If Python 3 is unavailable, evaluation is skipped and all
