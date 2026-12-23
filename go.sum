@@ -1,7 +1,5 @@
 github.com/OpenPrinting/go-avahi v0.0.0-20261109164155-d24469cf24c8 h1:cbgypSljrXOh6I6+zAK560bsQBD+zU8CHXzBAyPx/QA=
 github.com/OpenPrinting/go-avahi v0.0.0-20261109164155-d24469cf24c8/go.mod h1:1vYkalHi1N1ZQ+Wt7KX7WK8fTS09iwrZnuQjwpsUMCU=
-github.com/OpenPrinting/go-mfp v0.0.0-20261130131252-fcea2b4443a8 h1:lD2XI1FmZ596aG11LISe7DN1cRllmqMIeToebP85RF4=
-github.com/OpenPrinting/go-mfp v0.0.0-20261130131252-fcea2b4443a8/go.mod h1:Js3xBhysr67Jsoq/Wi/XPLdu2ZjvsZ9/DPjWDITHmYk=
 github.com/OpenPrinting/go-mfp v0.0.0-20261223103214-e269e53826fd h1:i26iD3Ealn6GHnbbSBxekb0M1hTtDAodlESncLAufRo=
 github.com/OpenPrinting/go-mfp v0.0.0-20261223103214-e269e53826fd/go.mod h1:mZ7Ng0JEWoV/KK8zwCrlHTgr7+B+h0EZkcIzUSjDobY=
 github.com/OpenPrinting/goipp v1.2.1-0.20260630192304-61012e2ae9bf h1:ZP5tvUK5YTp/KxNSA2+IjP47R6aFFu7Tl7BE1hm273M=
