@@ -40,17 +40,25 @@ func TestMimeFromExt(t *testing.T) {
 
 func TestOutputFormatForFilter(t *testing.T) {
 	cases := []struct {
-		filter string
-		want   string
+		filter  string
+		want    string
+		wantErr bool
 	}{
-		{"/usr/lib/cups/filter/imagetopdf", "application/pdf"},
-		{"/usr/lib/cups/filter/texttopdf", "application/pdf"},
-		{"/usr/lib/cups/filter/pdftopdf", "application/pdf"},
-		{"/usr/lib/cups/filter/gstoraster", "image/pwg-raster"},
-		{"/usr/lib/cups/filter/pdftops", "application/postscript"},
+		{"/usr/lib/cups/filter/imagetopdf", "application/pdf", false},
+		{"/usr/lib/cups/filter/texttopdf", "application/pdf", false},
+		{"/usr/lib/cups/filter/pdftopdf", "application/pdf", false},
+		{"/usr/lib/cups/filter/gstoraster", "image/pwg-raster", false},
+		{"/usr/lib/cups/filter/pdftops", "application/postscript", false},
+		{"/usr/lib/cups/filter/rastertoescpx", "", true},
+		{"/usr/lib/cups/filter/rastertopclx", "", true},
 	}
 	for _, tc := range cases {
-		if got := outputFormatForFilter(tc.filter); got != tc.want {
+		got, err := outputFormatForFilter(tc.filter)
+		if (err != nil) != tc.wantErr {
+			t.Errorf("outputFormatForFilter(%q) err = %v, wantErr %v", tc.filter, err, tc.wantErr)
+			continue
+		}
+		if got != tc.want {
 			t.Errorf("outputFormatForFilter(%q) = %q, want %q", tc.filter, got, tc.want)
 		}
 	}

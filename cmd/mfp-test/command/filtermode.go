@@ -8,11 +8,14 @@
 package command
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"image/png"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/OpenPrinting/go-mfp-test/internal/evaluate"
@@ -95,7 +98,10 @@ func runFilterTest(ctx context.Context, filterPath, imgPath, options, ppdPath, r
 	eval *evaluate.Evaluator, threshold float64, verbose bool) (*testResult, error) {
 
 	contentType := mimeFromExt(filepath.Ext(imgPath))
-	outFormat := outputFormatForFilter(filterPath)
+	outFormat, err := outputFormatForFilter(filterPath)
+	if err != nil {
+		return nil, err
+	}
 
 	env, err := buildFilterEnv(os.Environ(), contentType, ppdPath)
 	if err != nil {
@@ -120,10 +126,13 @@ func runFilterTest(ctx context.Context, filterPath, imgPath, options, ppdPath, r
 	}
 
 	// For text/plain inputs without an explicit --reference PNG, verify PDF text
-	// extraction (no U+FFFD replacement characters) when pdftotext is available.
+	// extraction (no U+FFFD) and check that rendered pages are neither blank nor all-black.
 	if contentType == "text/plain" && refPath == "" {
 		if outFormat == "application/pdf" {
 			if err := checkPDFTextExtraction(ctx, output); err != nil {
+				return &testResult{Score: 0.0, Passed: false}, err
+			}
+			if err := checkPDFPagesNotBlankOrBlack(ctx, output); err != nil {
 				return &testResult{Score: 0.0, Passed: false}, err
 			}
 		}
@@ -138,6 +147,11 @@ func runFilterTest(ctx context.Context, filterPath, imgPath, options, ppdPath, r
 	evalRefPath := refPath
 	if evalRefPath == "" {
 		if contentType == "application/pdf" || contentType == "application/postscript" {
+			if contentType == "application/pdf" {
+				if pages, err := pdfPageCount(ctx, imgPath); err == nil && pages > 1 {
+					log.Info(ctx, "warning: multi-page PDF input (%d pages); only page 1 is evaluated", pages)
+				}
+			}
 			inData, err := os.ReadFile(imgPath)
 			if err != nil {
 				return nil, fmt.Errorf("read input %q: %w", imgPath, err)
@@ -202,7 +216,7 @@ func runFilterTest(ctx context.Context, filterPath, imgPath, options, ppdPath, r
 func checkPDFTextExtraction(ctx context.Context, pdfBytes []byte) error {
 	pdftotext, err := exec.LookPath("pdftotext")
 	if err != nil {
-		return nil
+		return fmt.Errorf("pdftotext not found (required for PDF text check): %w", err)
 	}
 	tmpPDF, err := os.CreateTemp("", "mfp-filter-text-*.pdf")
 	if err != nil {
@@ -227,6 +241,95 @@ func checkPDFTextExtraction(ctx context.Context, pdfBytes []byte) error {
 		return fmt.Errorf("no text extracted from PDF output")
 	}
 	return nil
+}
+
+// checkPDFPagesNotBlankOrBlack renders every PDF page at 72 DPI via Ghostscript
+// and returns an error if any page is blank or all-black.
+func checkPDFPagesNotBlankOrBlack(ctx context.Context, pdfBytes []byte) error {
+	gs, err := exec.LookPath("gs")
+	if err != nil {
+		return fmt.Errorf("gs not found (required for PDF page rendering check): %w", err)
+	}
+	tmpDir, err := os.MkdirTemp("", "mfp-filter-pages-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmpDir)
+
+	pdfPath := filepath.Join(tmpDir, "out.pdf")
+	if err := os.WriteFile(pdfPath, pdfBytes, 0600); err != nil {
+		return err
+	}
+	outTmpl := filepath.Join(tmpDir, "page-%04d.png")
+	cmd := exec.CommandContext(ctx, gs,
+		"-dNOPAUSE", "-dBATCH", "-dSAFER", "-dQUIET",
+		"-sDEVICE=pnggray", "-r72",
+		"-sOutputFile="+outTmpl, pdfPath)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("gs render failed: %w (%s)", err, strings.TrimSpace(string(out)))
+	}
+
+	pages, err := filepath.Glob(filepath.Join(tmpDir, "page-*.png"))
+	if err != nil || len(pages) == 0 {
+		return fmt.Errorf("no pages rendered from PDF output")
+	}
+	for _, p := range pages {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		img, err := png.Decode(bytes.NewReader(data))
+		if err != nil {
+			return fmt.Errorf("decode rendered page %s: %w", filepath.Base(p), err)
+		}
+		b := img.Bounds()
+		total := b.Dx() * b.Dy()
+		if total == 0 {
+			return fmt.Errorf("rendered page %s is empty", filepath.Base(p))
+		}
+		dark := 0
+		light := 0
+		for y := b.Min.Y; y < b.Max.Y; y++ {
+			for x := b.Min.X; x < b.Max.X; x++ {
+				r, g, bl, _ := img.At(x, y).RGBA()
+				lum := (r + g + bl) / 3 >> 8
+				if lum < 245 {
+					dark++
+				}
+				if lum > 30 {
+					light++
+				}
+			}
+		}
+		if dark == 0 || float64(dark)/float64(total) < 0.0005 {
+			return fmt.Errorf("rendered page %s is blank", filepath.Base(p))
+		}
+		if float64(light)/float64(total) < 0.05 {
+			return fmt.Errorf("rendered page %s is all-black", filepath.Base(p))
+		}
+	}
+	return nil
+}
+
+// pdfPageCount returns the page count of a PDF file via pdfinfo.
+func pdfPageCount(ctx context.Context, pdfPath string) (int, error) {
+	pdfinfo, err := exec.LookPath("pdfinfo")
+	if err != nil {
+		return 0, err
+	}
+	out, err := exec.CommandContext(ctx, pdfinfo, pdfPath).Output()
+	if err != nil {
+		return 0, err
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.HasPrefix(line, "Pages:") {
+			fields := strings.Fields(strings.TrimPrefix(line, "Pages:"))
+			if len(fields) > 0 {
+				return strconv.Atoi(fields[0])
+			}
+		}
+	}
+	return 0, fmt.Errorf("Pages: not found in pdfinfo output")
 }
 
 // resolveFilter returns the full path to a filter binary.
@@ -268,16 +371,16 @@ func mimeFromExt(ext string) string {
 // outputFormatForFilter guesses the output MIME type from the filter name.
 // Most cups-filters that convert TO pdf have "topdf" in their name;
 // those that convert to raster have "toraster".
-func outputFormatForFilter(filterPath string) string {
+func outputFormatForFilter(filterPath string) (string, error) {
 	name := strings.ToLower(filepath.Base(filterPath))
 	switch {
 	case strings.Contains(name, "topdf"):
-		return "application/pdf"
+		return "application/pdf", nil
 	case strings.Contains(name, "toraster"):
-		return "image/pwg-raster"
+		return "image/pwg-raster", nil
 	case strings.Contains(name, "tops"):
-		return "application/postscript"
+		return "application/postscript", nil
 	default:
-		return "application/pdf"
+		return "", fmt.Errorf("unsupported output format for filter %q", filepath.Base(filterPath))
 	}
 }
