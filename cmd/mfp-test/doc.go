@@ -165,7 +165,8 @@
 //                      (sudo apt install libvips-dev)
 //   - Python 3       — image evaluation subprocess
 //                      with numpy, opencv-python, scikit-image, scipy
-//                      Ubuntu/Debian: pip3 install numpy opencv-python scikit-image scipy
+//                      Ubuntu/Debian: apt install python3-numpy python3-opencv \
+//                                                 python3-skimage python3-scipy
 //                      Fedora/RHEL:   dnf install python3-numpy python3-opencv \
 //                                                 python3-scikit-image python3-scipy
 //
