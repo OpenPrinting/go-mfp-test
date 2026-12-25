@@ -335,7 +335,7 @@ func (page *CUPSPage) readLine() error {
 // noEOF replaces [io.EOF] with the [io.ErrUnexpectedEOF]. It is used
 // where the end of stream means that the stream is truncated.
 func noEOF(err error) error {
-	if err == io.EOF {
+	if errors.Is(err, io.EOF) {
 		return io.ErrUnexpectedEOF
 	}
 	return err
