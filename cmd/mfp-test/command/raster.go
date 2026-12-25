@@ -11,12 +11,14 @@ import (
 	"bytes"
 	"compress/gzip"
 	"fmt"
+	"image/color"
 	"image/png"
 	"io"
 	"os"
 	"os/exec"
 
 	"github.com/OpenPrinting/go-mfp-test/cmd/mfp-test/cupsraster"
+	"github.com/OpenPrinting/go-mfp/imgconv"
 	"github.com/h2non/bimg"
 )
 
@@ -95,7 +97,8 @@ func convertToPNG(data []byte, format string, dpi int) ([]byte, error) {
 		}
 	}
 	switch format {
-	case "image/pwg-raster", "image/urf":
+	case "image/pwg-raster", "image/urf",
+		"application/vnd.cups-raster", "image/vnd.cups-raster":
 		return convertRasterToPNG(data)
 	case "application/pdf",
 		"application/vnd.cups-pdf",
@@ -116,8 +119,8 @@ func convertToPNG(data []byte, format string, dpi int) ([]byte, error) {
 		// Detect the actual format from the magic bytes.
 		return detectAndConvert(data, dpi)
 	default:
-		// image/vnd.cups-raster and image/jpeg+gzip are not yet supported
-		// for image evaluation; captured bytes are still saved with --keep.
+		// image/jpeg+gzip is not yet supported for image evaluation;
+		// captured bytes are still saved with --keep.
 		return nil, fmt.Errorf("raster: unsupported format %q", format)
 	}
 }
@@ -186,6 +189,8 @@ func convertGSToPNG(data []byte, dpi int) ([]byte, error) {
 func detectAndConvert(data []byte, dpi int) ([]byte, error) {
 	n := len(data)
 	switch {
+	case cupsraster.IsCUPSRaster(data):
+		return convertRasterToPNG(data)
 	case n >= 4 && string(data[:4]) == "RaS2":
 		return convertRasterToPNG(data)
 	case n >= 8 && string(data[:8]) == "UNIRAST\x00":
@@ -202,10 +207,14 @@ func detectAndConvert(data []byte, dpi int) ([]byte, error) {
 	return nil, fmt.Errorf("raster: cannot detect format of application/octet-stream data")
 }
 
-// convertRasterToPNG decodes a PWG Raster or Apple URF stream and encodes
-// the first page as PNG.
+// convertRasterToPNG decodes a PWG Raster, Apple URF or CUPS Raster stream
+// and encodes the first page as PNG.
 func convertRasterToPNG(data []byte) ([]byte, error) {
 	r := bytes.NewReader(data)
+	if cupsraster.IsCUPSRaster(data) {
+		return convertCUPSRasterToPNG(r)
+	}
+
 	pages, err := cupsraster.Decode(r)
 	if err != nil {
 		return nil, fmt.Errorf("raster: decode: %w", err)
@@ -219,4 +228,94 @@ func convertRasterToPNG(data []byte) ([]byte, error) {
 		return nil, fmt.Errorf("raster: encode PNG: %w", err)
 	}
 	return buf.Bytes(), nil
+}
+
+// convertCUPSRasterToPNG decodes the first page of a CUPS Raster stream
+// and encodes it as PNG, row by row.
+//
+// If the horizontal and vertical resolutions differ, the page is scaled up
+// to the higher of them, so the image keeps the proportions of the paper.
+func convertCUPSRasterToPNG(r io.Reader) ([]byte, error) {
+	stream, err := cupsraster.NewCUPSReader(r)
+	if err != nil {
+		return nil, fmt.Errorf("raster: decode: %w", err)
+	}
+	page, err := stream.NextPage()
+	if err == io.EOF {
+		return nil, fmt.Errorf("raster: no pages in raster stream")
+	}
+	if err != nil {
+		return nil, fmt.Errorf("raster: decode: %w", err)
+	}
+
+	wid, hei := page.Size()
+	xres, yres := page.Resolution()
+	if xres < yres {
+		wid = scaleDimension(wid, yres, xres)
+	} else {
+		hei = scaleDimension(hei, xres, yres)
+	}
+	if wid > maxScaledDim || hei > maxScaledDim || wid*hei > maxScaledPixels {
+		return nil, fmt.Errorf("raster: page too large at %dx%d DPI", xres, yres)
+	}
+
+	// The scaler can't handle errors of its input, so they are
+	// collected separately.
+	src := &errorCatcher{Reader: page}
+	img := imgconv.NewScaler(src, wid, hei)
+	defer img.Close()
+
+	var buf bytes.Buffer
+	out, err := imgconv.NewPNGWriter(&buf, wid, hei, img.ColorModel())
+	if err != nil {
+		return nil, fmt.Errorf("raster: encode PNG: %w", err)
+	}
+
+	row := img.NewRow()
+	for y := 0; y < hei && err == nil; y++ {
+		if _, err = img.Read(row); err == nil {
+			err = src.err
+		}
+		if err == nil {
+			err = out.Write(row)
+		}
+	}
+	if err2 := out.Close(); err == nil {
+		err = err2
+	}
+	if err != nil {
+		return nil, fmt.Errorf("raster: convert: %w", err)
+	}
+	return buf.Bytes(), nil
+}
+
+// Limits for the page size after scaling. Corrupted headers may
+// contain an absurd ratio of resolutions.
+const (
+	maxScaledDim    = 1 << 16
+	maxScaledPixels = 1 << 29
+)
+
+// scaleDimension returns dim*mul/div, rounded to the nearest integer.
+func scaleDimension(dim, mul, div int) int {
+	return (dim*mul + div/2) / div
+}
+
+// errorCatcher wraps the [imgconv.Reader]. If reading fails, it saves the
+// error and returns white rows instead.
+type errorCatcher struct {
+	imgconv.Reader
+	err error
+}
+
+// Read returns the next image row.
+func (c *errorCatcher) Read(row imgconv.Row) (int, error) {
+	if c.err == nil {
+		var n int
+		if n, c.err = c.Reader.Read(row); c.err == nil {
+			return n, nil
+		}
+	}
+	row.Fill(color.White)
+	return row.Width(), nil
 }
