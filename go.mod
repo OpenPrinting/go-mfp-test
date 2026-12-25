@@ -3,7 +3,7 @@ module github.com/OpenPrinting/go-mfp-test
 go 1.21
 
 require (
-	github.com/OpenPrinting/go-mfp v0.0.0-20261225113956-e8e53d1b71a1
+	github.com/OpenPrinting/go-mfp v0.0.0-20261225141545-f9278feb0c04
 	github.com/OpenPrinting/goipp v1.2.1-0.20260630192304-61012e2ae9bf
 	github.com/h2non/bimg v1.1.9
 )
