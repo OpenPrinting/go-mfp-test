@@ -171,6 +171,8 @@ func cmdTestHandler(ctx context.Context, inv *argv.Invocation) error {
 		if e, err := evaluate.NewDefaultEvaluator(defaultComparatorScript); err == nil {
 			defer e.Close()
 			eval = e
+		} else {
+			return err
 		}
 		return runFilterMode(ctx, filterArg, customImage, eval, threshold, inv.Flag("-v"))
 	}
