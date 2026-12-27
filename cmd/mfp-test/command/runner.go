@@ -28,10 +28,11 @@ const defaultTimeout = 30 * time.Second
 
 // testResult holds the outcome of a single test run.
 type testResult struct {
-	Config  testConfig
-	Score   float64
-	Passed  bool
-	Details map[string]float64
+	Config        testConfig
+	Score         float64
+	Passed        bool
+	Details       map[string]float64
+	FailureReason string
 }
 
 // runTest runs a single print test using the given configuration:
