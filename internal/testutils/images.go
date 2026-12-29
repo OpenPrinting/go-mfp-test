@@ -27,6 +27,7 @@ var Images struct {
 	PNG100x75gray1        []byte
 	PNG100x75gray8        []byte
 	PNG100x75gray16       []byte
+	PS100x75              []byte
 	TIFF100x75            []byte
 
 	// This page is suitable as both A4 and Letter image sample
@@ -69,6 +70,9 @@ var imagePNG100x75gray8 []byte
 //go:embed "data/UEIT-100x75gray16.png"
 var imagePNG100x75gray16 []byte
 
+//go:embed "data/UEIT-100x75.ps"
+var imagePS100x75 []byte
+
 //go:embed "data/UEIT-100x75.tiff"
 var imageTIFF100x75 []byte
 
@@ -87,6 +91,7 @@ func init() {
 	Images.PNG100x75gray1 = imagePNG100x75gray1
 	Images.PNG100x75gray8 = imagePNG100x75gray8
 	Images.PNG100x75gray16 = imagePNG100x75gray16
+	Images.PS100x75 = imagePS100x75
 	Images.TIFF100x75 = imageTIFF100x75
 	Images.PNG5100x7016 = imagePNG5100x7016
 }
