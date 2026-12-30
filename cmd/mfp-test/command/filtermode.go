@@ -100,7 +100,7 @@ func runFilterTest(ctx context.Context, filterPath, imgPath string,
 	}
 
 	// Convert filter output to PNG.
-	pngData, err := convertToPNG(output, outFormat, 300)
+	pngData, err := convertToPNG(output, outFormat, filterRenderDPI)
 	if err != nil {
 		return nil, fmt.Errorf("convert filter output to PNG: %w", err)
 	}
@@ -128,7 +128,7 @@ func runFilterTest(ctx context.Context, filterPath, imgPath string,
 	}
 
 	result := &testResult{Score: res.Score, Passed: res.Passed, Details: res.Details}
-	if result.Passed && contentType == "image/png" && offset.outsideTolerance() {
+	if result.Passed && contentType == "image/png" && offset.outsideTolerance(outFormat) {
 		centered, err := expectsCenteredImage(cmd, imgPath)
 		if err != nil {
 			return nil, fmt.Errorf("check reference position: %w", err)

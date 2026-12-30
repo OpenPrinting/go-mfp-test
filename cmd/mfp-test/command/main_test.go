@@ -158,7 +158,9 @@ func TestFilterPlacement(t *testing.T) {
 	}{
 		{center, contentOffset{}, false},
 		{center.Add(image.Pt(1, -1)), contentOffset{1, -1}, false},
-		{center.Add(image.Pt(0, -2)), contentOffset{0, -2}, true},
+		{center.Add(image.Pt(0, -2)), contentOffset{0, -2}, false},
+		{center.Add(image.Pt(-4, 4)), contentOffset{-4, 4}, false},
+		{center.Add(image.Pt(0, -5)), contentOffset{0, -5}, true},
 		{center.Add(image.Pt(30, 0)), contentOffset{30, 0}, true},
 	} {
 		data, offset, err := cropAndMeasurePNG(pngData(tc.box))
@@ -171,9 +173,19 @@ func TestFilterPlacement(t *testing.T) {
 		if !bytes.Equal(data, original) {
 			t.Errorf("different crop for %v", tc.box)
 		}
-		if offset != tc.want || offset.outsideTolerance() != tc.outside {
-			t.Errorf("box %v: offset %v, outside tolerance %t", tc.box, offset, offset.outsideTolerance())
+		if offset != tc.want || offset.outsideTolerance("application/pdf") != tc.outside {
+			t.Errorf("box %v: offset %v, outside tolerance %t", tc.box, offset, offset.outsideTolerance("application/pdf"))
 		}
+	}
+
+	if (contentOffset{-2.5, -0.5}).outsideTolerance("application/pdf") {
+		t.Error("rejected sub-point rounding from imagetopdf")
+	}
+	if (contentOffset{35.5, 96}).outsideTolerance("application/postscript") {
+		t.Error("assumed a sheet size for PostScript")
+	}
+	if !(contentOffset{0, -2}).outsideTolerance("image/pwg-raster") {
+		t.Error("used PDF render resolution for raster output")
 	}
 
 	for _, tc := range []struct {

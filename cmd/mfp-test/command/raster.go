@@ -34,15 +34,25 @@ func cropCapturedPNG(data []byte) ([]byte, error) {
 	return cropped, err
 }
 
+const filterRenderDPI = 300
+
 // contentOffset is the displacement of the ink box from the sheet centre
 // in output pixels. Positive values mean right and down.
 type contentOffset struct {
 	x, y float64
 }
 
-func (o contentOffset) outsideTolerance() bool {
-	// Allow one pixel for rounding when rendering page and image edges.
-	const tolerance = 1 // output pixel per axis
+func (o contentOffset) outsideTolerance(format string) bool {
+	tolerance := 1.0 // one pixel for raster output with its own resolution
+	switch format {
+	case "application/postscript", "application/vnd.cups-postscript":
+		// Without a page size Ghostscript uses its default paper, which
+		// may differ from the sheet the filter used for layout.
+		return false
+	case "application/pdf", "application/vnd.cups-pdf":
+		// Allow one point for rounding when placing the image on paper.
+		tolerance = filterRenderDPI / 72.0
+	}
 	return math.Abs(o.x) > tolerance || math.Abs(o.y) > tolerance
 }
 
