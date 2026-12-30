@@ -6,8 +6,14 @@
 package command
 
 import (
+	"bytes"
 	"encoding/json"
+	"image"
+	"image/draw"
+	"image/png"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"testing"
 
 	"github.com/OpenPrinting/go-mfp/proto/ipp"
@@ -123,5 +129,81 @@ func TestGenerateTestPNG(t *testing.T) {
 	}
 	if info.Size() == 0 {
 		t.Error("generated PNG is empty")
+	}
+}
+
+// Identical crops must not hide a shift on the sheet.
+func TestFilterPlacement(t *testing.T) {
+	sheet := image.Rect(0, 0, 120, 100)
+	center := image.Rect(40, 30, 80, 70)
+	pngData := func(box image.Rectangle) []byte {
+		t.Helper()
+		img := image.NewGray(sheet)
+		draw.Draw(img, sheet, image.White, image.Point{}, draw.Src)
+		draw.Draw(img, box, image.Black, image.Point{}, draw.Src)
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, img); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+
+	ref := filepath.Join(t.TempDir(), "ref.png")
+	cmd := exec.Command("./filter", "1", "user", "job", "1", "", ref)
+	var original []byte
+	for _, tc := range []struct {
+		box     image.Rectangle
+		want    contentOffset
+		outside bool
+	}{
+		{center, contentOffset{}, false},
+		{center.Add(image.Pt(1, -1)), contentOffset{1, -1}, false},
+		{center.Add(image.Pt(0, -2)), contentOffset{0, -2}, false},
+		{center.Add(image.Pt(-4, 4)), contentOffset{-4, 4}, false},
+		{center.Add(image.Pt(0, -5)), contentOffset{0, -5}, true},
+		{center.Add(image.Pt(30, 0)), contentOffset{30, 0}, true},
+	} {
+		data, offset, err := cropAndMeasurePNG(pngData(tc.box))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if original == nil {
+			original = data
+		}
+		if !bytes.Equal(data, original) {
+			t.Errorf("different crop for %v", tc.box)
+		}
+		if offset != tc.want || offset.outsideTolerance("application/pdf") != tc.outside {
+			t.Errorf("box %v: offset %v, outside tolerance %t", tc.box, offset, offset.outsideTolerance("application/pdf"))
+		}
+	}
+
+	if (contentOffset{-2.5, -0.5}).outsideTolerance("application/pdf") {
+		t.Error("rejected sub-point rounding from imagetopdf")
+	}
+	if (contentOffset{35.5, 96}).outsideTolerance("application/postscript") {
+		t.Error("assumed a sheet size for PostScript")
+	}
+	if !(contentOffset{0, -2}).outsideTolerance("image/pwg-raster") {
+		t.Error("used PDF render resolution for raster output")
+	}
+
+	for _, tc := range []struct {
+		box  image.Rectangle
+		env  []string
+		want bool
+	}{
+		{center, nil, true},
+		{image.Rect(41, 30, 80, 70), nil, false}, // one extra white column
+		{image.Rectangle{}, nil, false},
+		{center, []string{"PPD=/test.ppd"}, false},
+	} {
+		if err := os.WriteFile(ref, pngData(tc.box), 0600); err != nil {
+			t.Fatal(err)
+		}
+		cmd.Env = tc.env
+		if got, err := expectsCenteredImage(cmd, ref); err != nil || got != tc.want {
+			t.Errorf("box %v env %v: expected centering %t, got %t (%v)", tc.box, tc.env, tc.want, got, err)
+		}
 	}
 }

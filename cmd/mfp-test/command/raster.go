@@ -11,8 +11,10 @@ import (
 	"bytes"
 	"compress/gzip"
 	"fmt"
+	"image"
 	"image/png"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 
@@ -28,15 +30,56 @@ import (
 // making detection robust even when the content has a light or white centre.
 // If no non-white pixels are found (blank page), the data is returned unchanged.
 func cropCapturedPNG(data []byte) ([]byte, error) {
+	cropped, _, err := cropAndMeasurePNG(data)
+	return cropped, err
+}
+
+const filterRenderDPI = 300
+
+// contentOffset is the displacement of the ink box from the sheet centre
+// in output pixels. Positive values mean right and down.
+type contentOffset struct {
+	x, y float64
+}
+
+func (o contentOffset) outsideTolerance(format string) bool {
+	tolerance := 1.0 // one pixel for raster output with its own resolution
+	switch format {
+	case "application/postscript", "application/vnd.cups-postscript":
+		// Without a page size Ghostscript uses its default paper, which
+		// may differ from the sheet the filter used for layout.
+		return false
+	case "application/pdf", "application/vnd.cups-pdf":
+		// Allow one point for rounding when placing the image on paper.
+		tolerance = filterRenderDPI / 72.0
+	}
+	return math.Abs(o.x) > tolerance || math.Abs(o.y) > tolerance
+}
+
+// cropAndMeasurePNG retains the position that the tight crop discards.
+func cropAndMeasurePNG(data []byte) ([]byte, contentOffset, error) {
 	img, err := png.Decode(bytes.NewReader(data))
 	if err != nil {
-		return nil, fmt.Errorf("raster: crop: decode: %w", err)
+		return nil, contentOffset{}, fmt.Errorf("raster: crop: decode: %w", err)
 	}
+	box, offset := measureContent(img)
+	if box.Empty() {
+		return data, contentOffset{}, nil
+	}
+	cropped, err := bimg.NewImage(data).Extract(box.Min.Y, box.Min.X, box.Dx(), box.Dy())
+	if err != nil {
+		return nil, contentOffset{}, fmt.Errorf("raster: crop: extract: %w", err)
+	}
+	return cropped, offset, nil
+}
+
+// measureContent scans the decoded PNG once for both crop and placement.
+func measureContent(img image.Image) (image.Rectangle, contentOffset) {
 	b := img.Bounds()
 	w, h := b.Dx(), b.Dy()
 
 	isWhite := func(x, y int) bool {
-		r, g, bv, _ := img.At(x, y).RGBA()
+		r, g, bv, _ := img.At(b.Min.X+x, b.Min.Y+y).RGBA()
 		// RGBA returns [0, 65535]; threshold ≈ 245/255
 		const t uint32 = 62000
 		return r > t && g > t && bv > t
@@ -64,14 +107,13 @@ func cropCapturedPNG(data []byte) ([]byte, error) {
 	}
 
 	if xMax <= xMin || yMax <= yMin {
-		return data, nil // blank page — nothing to crop
+		return image.Rectangle{}, contentOffset{}
 	}
-
-	cropped, err := bimg.NewImage(data).Extract(yMin, xMin, xMax-xMin+1, yMax-yMin+1)
-	if err != nil {
-		return nil, fmt.Errorf("raster: crop: extract: %w", err)
+	box := image.Rect(xMin, yMin, xMax+1, yMax+1)
+	return box, contentOffset{
+		x: float64(box.Min.X+box.Max.X-w) / 2,
+		y: float64(box.Min.Y+box.Max.Y-h) / 2,
 	}
-	return cropped, nil
 }
 
 // convertToPNG converts captured document bytes to a PNG image.

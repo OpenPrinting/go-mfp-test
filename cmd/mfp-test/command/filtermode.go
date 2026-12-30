@@ -10,6 +10,7 @@ package command
 import (
 	"context"
 	"fmt"
+	"image/png"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -62,6 +63,9 @@ func runFilterMode(ctx context.Context, filterArg, imgPath string,
 		return nil
 	}
 	fmt.Printf("FAIL  score=%.4f  filter=%s\n", result.Score, filepath.Base(filterPath))
+	if result.FailureReason != "" {
+		return fmt.Errorf("filter test failed: %s", result.FailureReason)
+	}
 	return fmt.Errorf("filter test failed: score %.4f below threshold %.4f", result.Score, threshold)
 }
 
@@ -96,12 +100,12 @@ func runFilterTest(ctx context.Context, filterPath, imgPath string,
 	}
 
 	// Convert filter output to PNG.
-	pngData, err := convertToPNG(output, outFormat, 300)
+	pngData, err := convertToPNG(output, outFormat, filterRenderDPI)
 	if err != nil {
 		return nil, fmt.Errorf("convert filter output to PNG: %w", err)
 	}
 
-	pngData, err = cropCapturedPNG(pngData)
+	pngData, offset, err := cropAndMeasurePNG(pngData)
 	if err != nil {
 		return nil, fmt.Errorf("crop: %w", err)
 	}
@@ -123,7 +127,48 @@ func runFilterTest(ctx context.Context, filterPath, imgPath string,
 		return nil, fmt.Errorf("evaluate: %w", err)
 	}
 
-	return &testResult{Score: res.Score, Passed: res.Passed, Details: res.Details}, nil
+	result := &testResult{Score: res.Score, Passed: res.Passed, Details: res.Details}
+	if result.Passed && contentType == "image/png" && offset.outsideTolerance(outFormat) {
+		centered, err := expectsCenteredImage(cmd, imgPath)
+		if err != nil {
+			return nil, fmt.Errorf("check reference position: %w", err)
+		}
+		if centered {
+			result.Passed = false
+			result.FailureReason = fmt.Sprintf("off-center content (dx=%+.1f, dy=%+.1f pixels)", offset.x, offset.y)
+		}
+	}
+	return result, nil
+}
+
+// expectsCenteredImage only assumes sheet centering for default image jobs.
+// CUPS options can specify placement and a PPD can have asymmetric margins.
+func expectsCenteredImage(cmd *exec.Cmd, path string) (bool, error) {
+	if cmd.Args[5] != "" { // CUPS filter options
+		return false, nil
+	}
+	for _, entry := range cmd.Env {
+		if ppd, ok := strings.CutPrefix(entry, "PPD="); ok && ppd != "" {
+			return false, nil
+		}
+	}
+
+	f, err := os.Open(path)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	img, err := png.Decode(f)
+	if err != nil {
+		return false, err
+	}
+	if opaque, ok := img.(interface{ Opaque() bool }); !ok || !opaque.Opaque() {
+		return false, nil
+	}
+	box, offset := measureContent(img)
+	// Even one extra white column on the source can span several pixels
+	// after scaling. Apply rounding tolerance only to the rendered output.
+	return !box.Empty() && offset == (contentOffset{}), nil
 }
 
 // resolveFilter returns the full path to a filter binary.
