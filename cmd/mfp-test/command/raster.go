@@ -11,6 +11,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"fmt"
+	"image"
+	"image/draw"
 	"image/png"
 	"io"
 	"os"
@@ -19,6 +21,12 @@ import (
 	"github.com/OpenPrinting/go-mfp-test/cmd/mfp-test/cupsraster"
 	"github.com/h2non/bimg"
 )
+
+// subImager is implemented by standard library image types that support
+// zero-copy rectangular cropping.
+type subImager interface {
+	SubImage(r image.Rectangle) image.Image
+}
 
 // cropCapturedPNG detects the non-white content bounding box of a full-page
 // raster image and crops to that region. CUPS centres the printed image on
@@ -32,21 +40,34 @@ func cropCapturedPNG(data []byte) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("raster: crop: decode: %w", err)
 	}
-	b := img.Bounds()
-	w, h := b.Dx(), b.Dy()
 
-	isWhite := func(x, y int) bool {
-		r, g, bv, _ := img.At(x, y).RGBA()
-		// RGBA returns [0, 65535]; threshold ≈ 245/255
-		const t uint32 = 62000
-		return r > t && g > t && bv > t
+	cropped, ok := cropImage(img)
+	if !ok {
+		return data, nil // blank page — nothing to crop
 	}
 
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, cropped); err != nil {
+		return nil, fmt.Errorf("raster: crop: encode: %w", err)
+	}
+	return buf.Bytes(), nil
+}
+
+// cropImage finds the bounding box of all non-white pixels in img and returns
+// the cropped image. It returns (nil, false) if img contains only white pixels.
+func cropImage(img image.Image) (image.Image, bool) {
+	b := img.Bounds()
+
+	// RGBA returns [0, 65535]; threshold ≈ 245/255.
+	const whiteThreshold uint32 = 62000
+
 	// Full raster scan: find bounding box of all non-white pixels.
-	xMin, xMax, yMin, yMax := w, 0, h, 0
-	for y := 0; y < h; y++ {
-		for x := 0; x < w; x++ {
-			if !isWhite(x, y) {
+	xMin, xMax := b.Max.X, b.Min.X-1
+	yMin, yMax := b.Max.Y, b.Min.Y-1
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			r, g, bv, _ := img.At(x, y).RGBA()
+			if r <= whiteThreshold || g <= whiteThreshold || bv <= whiteThreshold {
 				if x < xMin {
 					xMin = x
 				}
@@ -63,15 +84,18 @@ func cropCapturedPNG(data []byte) ([]byte, error) {
 		}
 	}
 
-	if xMax <= xMin || yMax <= yMin {
-		return data, nil // blank page — nothing to crop
+	if xMax < xMin || yMax < yMin {
+		return nil, false
 	}
 
-	cropped, err := bimg.NewImage(data).Extract(yMin, xMin, xMax-xMin+1, yMax-yMin+1)
-	if err != nil {
-		return nil, fmt.Errorf("raster: crop: extract: %w", err)
+	rect := image.Rect(xMin, yMin, xMax+1, yMax+1)
+	if si, ok := img.(subImager); ok {
+		return si.SubImage(rect), true
 	}
-	return cropped, nil
+
+	dst := image.NewRGBA(image.Rect(0, 0, rect.Dx(), rect.Dy()))
+	draw.Draw(dst, dst.Bounds(), img, rect.Min, draw.Src)
+	return dst, true
 }
 
 // convertToPNG converts captured document bytes to a PNG image.
