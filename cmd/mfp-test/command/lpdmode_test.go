@@ -8,85 +8,74 @@
 package command
 
 import (
+	"bytes"
+	"compress/gzip"
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/OpenPrinting/go-mfp-test/internal/testutils"
-	"github.com/OpenPrinting/go-mfp/abstract"
-	"github.com/OpenPrinting/go-mfp/imgconv"
 )
 
-// TestLPDDocuments tests lpdDocuments function
-func TestLPDDocuments(t *testing.T) {
-	// Built-in documents must have the declared format
-	docs, err := lpdDocuments("")
-	if err != nil {
-		t.Fatalf("built-in documents: %v", err)
-	}
-	for _, doc := range docs {
-		if format := imgconv.MIMETypeDetect(doc.Data); format != doc.Format {
-			t.Errorf("built-in document: format expected %q, present %q",
-				doc.Format, format)
-		}
-	}
-
-	// Test user-supplied files
+// TestLPDRequiresPPD tests that --lpd cannot be used without --ppd
+func TestLPDRequiresPPD(t *testing.T) {
 	tests := []struct {
-		data   []byte
-		format string // "" if error expected
+		argv []string
+		ok   bool
 	}{
-		{testutils.Images.PDF100x75, imgconv.MIMETypePDF},
-		{[]byte("UNIRAST\x00\x00\x00\x00\x01"), imgconv.MIMETypeURF},
-		{testutils.Images.PNG100x75rgb8, ""},
-		{nil, ""},
+		{[]string{"--lpd", "--ppd", "test.ppd"}, true},
+		{[]string{"--ppd", "test.ppd", "--lpd"}, true},
+		{[]string{"--lpd"}, false},
+		{[]string{"--lpd", "--ppd", "test.ppd", "-m", "model.py"}, false},
+		{[]string{"--ppd", "test.ppd", "-m", "model.py"}, false},
 	}
 
 	for _, test := range tests {
-		file := filepath.Join(t.TempDir(), "document")
-		if err := os.WriteFile(file, test.data, 0644); err != nil {
-			t.Fatal(err)
+		_, err := Command.Parse(test.argv)
+		if (err == nil) != test.ok {
+			t.Errorf("%q: unexpected result: %v", test.argv, err)
 		}
-
-		docs, err := lpdDocuments(file)
-		switch {
-		case test.format == "" && err == nil:
-			t.Errorf("%.8q: error expected but didn't occur", test.data)
-		case test.format != "" && err != nil:
-			t.Errorf("%.8q: %v", test.data, err)
-		case test.format != "" && docs[0].Format != test.format:
-			t.Errorf("%.8q: format expected %q, present %q",
-				test.data, test.format, docs[0].Format)
-		}
-	}
-
-	if _, err := lpdDocuments(filepath.Join(t.TempDir(), "missed")); err == nil {
-		t.Errorf("missed file: error expected but didn't occur")
 	}
 }
 
-// TestCheckLPDDocument tests checkLPDDocument function
-func TestCheckLPDDocument(t *testing.T) {
-	doc := lpdDocument{imgconv.MIMETypePDF, []byte("%PDF-1.4\n")}
+// TestPPDIsMono tests ppdIsMono function
+func TestPPDIsMono(t *testing.T) {
+	compress := func(s string) string {
+		var buf bytes.Buffer
+		w := gzip.NewWriter(&buf)
+		w.Write([]byte(s))
+		w.Close()
+		return buf.String()
+	}
+
+	const header = "*PPD-Adobe: \"4.3\"\n"
 
 	tests := []struct {
-		format string
-		data   string
-		ok     bool
+		data string
+		mono bool
+		ok   bool
 	}{
-		{imgconv.MIMETypePDF, "%PDF-1.4\n", true},
-		{imgconv.MIMETypePDF, "%PDF-1.4", false},
-		{imgconv.MIMETypeText, "%PDF-1.4\n", false},
+		{header + "*ColorDevice: False\n", true, true},
+		{header + "*ColorDevice:\tFalse\r\n", true, true},
+		{header + "*ColorDevice: True\n", false, true},
+		{header + "*% *ColorDevice: True\n", true, true},
+		{header, true, true},
+		{compress(header + "*ColorDevice: False\n"), true, true},
+		{"\x1f\x8b", false, false},
 	}
 
 	for _, test := range tests {
-		err := checkLPDDocument(doc, abstract.CapturedDocument{
-			Params: abstract.PrinterRequest{Format: test.format},
-			Data:   []byte(test.data),
-		})
-		if (err == nil) != test.ok {
-			t.Errorf("%s %q: unexpected result: %v",
-				test.format, test.data, err)
+		file := filepath.Join(t.TempDir(), "test.ppd")
+		if err := os.WriteFile(file, []byte(test.data), 0644); err != nil {
+			t.Fatal(err)
 		}
+
+		mono, err := ppdIsMono(file)
+		if (err == nil) != test.ok || mono != test.mono {
+			t.Errorf("%q: unexpected result: %v, %v",
+				test.data, mono, err)
+		}
+	}
+
+	if _, err := ppdIsMono(filepath.Join(t.TempDir(), "missed")); err == nil {
+		t.Errorf("missed file: error expected but didn't occur")
 	}
 }

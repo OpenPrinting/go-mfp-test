@@ -135,10 +135,19 @@ var Command = argv.Command{
 		},
 		{
 			Name: "--lpd",
-			Help: "send documents to the virtual LPD printer via the raw CUPS queue; " +
-				"--image, if used, must be a printer-ready file (PDF, PostScript, ...)",
-			Conflicts: []string{"-m", "--threshold", "--list", "--list-quick",
+			Help: "print to the virtual LPD printer; requires --ppd",
+			Conflicts: []string{"-m", "--list", "--list-quick",
 				"--batch", "--single", "--quick", "--filter"},
+			Requires: []string{"--ppd"},
+		},
+		{
+			Name:      "--ppd",
+			Help:      "PPD file for the CUPS queue (with --lpd)",
+			HelpArg:   "file",
+			Singleton: true,
+			Conflicts: []string{"-m", "--filter"},
+			Validate:  argv.ValidateAny,
+			Complete:  argv.CompleteOSPath,
 		},
 		{
 			Name: "--keep",
@@ -181,17 +190,19 @@ func cmdTestHandler(ctx context.Context, inv *argv.Invocation) error {
 		return runFilterMode(ctx, filterArg, customImage, eval, threshold, inv.Flag("-v"))
 	}
 
-	// --lpd: test printing via LPD. The raw CUPS queue is used, so
-	// --model is not required in this mode.
+	// --lpd: test printing via LPD. Printer capabilities come from the
+	// PPD file, so --model is not required in this mode.
 	if inv.Flag("--lpd") {
 		opts := lpdOptions{
 			Port:      defaultTCPPort,
 			QueueName: lpdQueueName,
+			Threshold: defaultThreshold,
 			Timeout:   defaultTimeout,
 			Keep:      inv.Flag("--keep"),
 			Verbose:   inv.Flag("-v"),
 		}
-		opts.File, _ = inv.Get("--image")
+		opts.PPD, _ = inv.Get("--ppd")
+		opts.Image, _ = inv.Get("--image")
 		if name, ok := inv.Get("-n"); ok {
 			opts.QueueName = name
 		}
@@ -208,6 +219,19 @@ func cmdTestHandler(ctx context.Context, inv *argv.Invocation) error {
 				return fmt.Errorf("invalid timeout %q: %w", s, err)
 			}
 			opts.Timeout = timeout
+		}
+		if s, ok := inv.Get("--threshold"); ok {
+			if _, err := fmt.Sscanf(s, "%f", &opts.Threshold); err != nil {
+				return fmt.Errorf("invalid threshold %q: %w", s, err)
+			}
+		}
+
+		eval, err := evaluate.NewDefaultEvaluator(defaultComparatorScript)
+		if err != nil {
+			log.Info(ctx, "image evaluation disabled (embedded comparator unavailable): %v", err)
+		} else {
+			defer eval.Close()
+			opts.Eval = eval
 		}
 
 		results, err := runLPDMode(ctx, opts)
