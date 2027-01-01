@@ -144,11 +144,26 @@ Three run modes are available:
 Use --list or --list-quick to print all configuration names without
 running any tests.
 
+### LPD Mode
+
+With --lpd, mfp-test starts a virtual LPD printer instead of the IPP one and
+prints to it via the CUPS lpd backend.
+
+LPD has no way to query printer capabilities, so the PPD file must be
+specified with --ppd. CUPS uses it to choose filters, exactly as it does for
+a real LPD printer. No printer model is needed.
+
+The test image is printed once, with the PPD default options, and the
+received document is evaluated the same way as in the IPP mode. The PPD file
+must make CUPS produce PostScript, PDF, PWG Raster or URF: other formats,
+such as PCL-XL, cannot be evaluated, and the test fails.
+
 ### Usage
 
 mfp-test -m MODEL [options] --batch | --quick | --single NAME
+mfp-test --lpd --ppd FILE [options]
 
-Required flag:
+Required flag (except with --lpd):
 
 -m, --model FILE      Printer model file (Python script defining
                       ipp.attrs, and optionally escl.caps / wsd.caps)
@@ -160,12 +175,14 @@ Run mode (exactly one required):
     --single NAME     Run one configuration by name
     --list            List all batch configurations and exit
     --list-quick      List all quick configurations and exit
+    --lpd             Test printing via LPD (see LPD Mode)
 
 Options:
 
--P, --port PORT       IPP server TCP port (default: OS-assigned free port)
+-P, --port PORT       Virtual printer TCP port (default: OS-assigned free port)
 -n, --name NAME       CUPS queue name (default: mfp-test-<printer-model>)
 -o, --output FILE     Write JSON report to FILE after all tests finish
+    --ppd FILE        PPD file for the CUPS queue (required with --lpd)
     --threshold SCORE Minimum overall_quality score to pass (default 0.95)
     --timeout DUR     Document capture timeout per test (default 30s)
     --keep            Save the raw captured document to the current

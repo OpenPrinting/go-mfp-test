@@ -20,12 +20,28 @@ import (
 // It uses lpadmin to register the queue with the IPP Everywhere
 // driver, which works with any standards-compliant IPP printer.
 func CreateCUPSQueue(ctx context.Context, name, ippURL string) error {
+	return createCUPSQueue(ctx, name, ippURL, "-m", "everywhere")
+}
+
+// CreatePPDCUPSQueue creates a CUPS printer queue named name,
+// pointing to the printer at url and using the specified PPD file.
+//
+// It works for printers that cannot be queried via IPP.
+func CreatePPDCUPSQueue(ctx context.Context, name, url, ppd string) error {
+	return createCUPSQueue(ctx, name, url, "-P", ppd)
+}
+
+// createCUPSQueue creates a CUPS printer queue. The driverOpt and driver
+// are the lpadmin option that chooses the driver (-m or -P) and its value.
+func createCUPSQueue(ctx context.Context,
+	name, url, driverOpt, driver string) error {
+
 	cmd := exec.CommandContext(ctx,
 		"lpadmin",
 		"-p", name,
 		"-E",
-		"-v", ippURL,
-		"-m", "everywhere",
+		"-v", url,
+		driverOpt, driver,
 	)
 
 	out, err := cmd.CombinedOutput()

@@ -50,7 +50,6 @@ var Command = argv.Command{
 			Aliases:   []string{"--model"},
 			Help:      "printer model file",
 			HelpArg:   "file",
-			Required:  true,
 			Singleton: true,
 			Validate:  argv.ValidateAny,
 			Complete:  argv.CompleteOSPath,
@@ -58,7 +57,7 @@ var Command = argv.Command{
 		{
 			Name:      "-P",
 			Aliases:   []string{"--port"},
-			Help:      "IPP server TCP port (default: OS-assigned free port)",
+			Help:      "virtual printer TCP port (default: OS-assigned free port)",
 			HelpArg:   "port",
 			Singleton: true,
 			Validate:  argv.ValidateUint16,
@@ -135,6 +134,22 @@ var Command = argv.Command{
 			Complete:  argv.CompleteOSPath,
 		},
 		{
+			Name: "--lpd",
+			Help: "print to the virtual LPD printer; requires --ppd",
+			Conflicts: []string{"-m", "--list", "--list-quick",
+				"--batch", "--single", "--quick", "--filter"},
+			Requires: []string{"--ppd"},
+		},
+		{
+			Name:      "--ppd",
+			Help:      "PPD file for the CUPS queue (with --lpd)",
+			HelpArg:   "file",
+			Singleton: true,
+			Conflicts: []string{"-m", "--filter"},
+			Validate:  argv.ValidateAny,
+			Complete:  argv.CompleteOSPath,
+		},
+		{
 			Name: "--keep",
 			Help: "save captured document bytes to current directory",
 		},
@@ -173,6 +188,57 @@ func cmdTestHandler(ctx context.Context, inv *argv.Invocation) error {
 			eval = e
 		}
 		return runFilterMode(ctx, filterArg, customImage, eval, threshold, inv.Flag("-v"))
+	}
+
+	// --lpd: test printing via LPD. Printer capabilities come from the
+	// PPD file, so --model is not required in this mode.
+	if inv.Flag("--lpd") {
+		opts := lpdOptions{
+			Port:      defaultTCPPort,
+			QueueName: lpdQueueName,
+			Threshold: defaultThreshold,
+			Timeout:   defaultTimeout,
+			Keep:      inv.Flag("--keep"),
+			Verbose:   inv.Flag("-v"),
+		}
+		opts.PPD, _ = inv.Get("--ppd")
+		opts.Image, _ = inv.Get("--image")
+		if name, ok := inv.Get("-n"); ok {
+			opts.QueueName = name
+		}
+		if s, ok := inv.Get("-P"); ok {
+			port, err := strconv.Atoi(s)
+			if err != nil {
+				return fmt.Errorf("invalid port %q: %w", s, err)
+			}
+			opts.Port = port
+		}
+		if s, ok := inv.Get("--timeout"); ok {
+			timeout, err := time.ParseDuration(s)
+			if err != nil {
+				return fmt.Errorf("invalid timeout %q: %w", s, err)
+			}
+			opts.Timeout = timeout
+		}
+		if s, ok := inv.Get("--threshold"); ok {
+			if _, err := fmt.Sscanf(s, "%f", &opts.Threshold); err != nil {
+				return fmt.Errorf("invalid threshold %q: %w", s, err)
+			}
+		}
+
+		eval, err := evaluate.NewDefaultEvaluator(defaultComparatorScript)
+		if err != nil {
+			log.Info(ctx, "image evaluation disabled (embedded comparator unavailable): %v", err)
+		} else {
+			defer eval.Close()
+			opts.Eval = eval
+		}
+
+		results, err := runLPDMode(ctx, opts)
+		if err != nil {
+			return err
+		}
+		return reportResults(ctx, inv, results)
 	}
 
 	// Model file is required: without it, NewIPPServer() returns nil.
@@ -342,6 +408,16 @@ func cmdTestHandler(ctx context.Context, inv *argv.Invocation) error {
 		}
 		results = append(results, result)
 	}
+
+	return reportResults(ctx, inv, results)
+}
+
+// reportResults prints test results and writes the JSON report, if requested.
+// It returns error if any test failed.
+func reportResults(ctx context.Context, inv *argv.Invocation,
+	results []*testResult) error {
+
+	verbose := inv.Flag("-v")
 
 	// Print summary table and per-metric details.
 	printSummaryTable(results)
